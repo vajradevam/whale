@@ -1,0 +1,7 @@
+whale
+obj/
+*.o
+*.d
+tests/*.o
+tests/test_runner
+tests/rootfs/
