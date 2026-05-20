@@ -42,27 +42,29 @@ static int setup_controller(const char *controller, struct whale_config *cfg,
 		}
 	}
 
-	/* Add our PID to the cgroup tasks */
-	char task_path[4096];
-	snprintf(task_path, sizeof(task_path), "%s/%s/tasks", CGROUP_DIR, controller);
-	int fd = open(task_path, O_WRONLY | O_CLOEXEC);
-	if (fd >= 0) {
-		char pid_str[32];
-		snprintf(pid_str, sizeof(pid_str), "%d", getpid());
-		/* Write to parent tasks file instead of our own cgroup - 
-		   this moves our process into the root cgroup for this controller
-		   before we clone the child */
+	return 0;
+}
+
+int add_pid_to_cgroups(struct whale_config *cfg, pid_t pid)
+{
+	const char *controllers[] = { "memory", "cpu", "pids", "blkio", NULL };
+	char pid_str[32];
+	snprintf(pid_str, sizeof(pid_str), "%d", pid);
+
+	for (int i = 0; controllers[i]; i++) {
+		char path[4096];
+		snprintf(path, sizeof(path), "%s/%s/%s/tasks",
+			 CGROUP_DIR, controllers[i], cfg->container_id);
+		int fd = open(path, O_WRONLY | O_CLOEXEC);
+		if (fd < 0) {
+			WHALE_WARN("open %s failed: %m", path);
+			continue;
+		}
+		if (write(fd, pid_str, strlen(pid_str)) < 0) {
+			WHALE_WARN("write %s failed: %m", path);
+		}
 		close(fd);
 	}
-
-	/* Write the child cgroup tasks file */
-	snprintf(task_path, sizeof(task_path), "%s/%s/tasks", CGROUP_DIR, controller);
-	fd = open(task_path, O_WRONLY | O_CLOEXEC);
-	if (fd >= 0) {
-		write(fd, "0", 1);
-		close(fd);
-	}
-
 	return 0;
 }
 
@@ -82,7 +84,6 @@ int setup_cgroups(struct whale_config *cfg)
 		struct cgroup_setting mem_settings[] = {
 			{ "memory.limit_in_bytes",      mem_str },
 			{ "memory.kmem.limit_in_bytes",  kmem_str },
-			{ "tasks",                       "0" },
 		};
 		setup_controller("memory", cfg, mem_settings, ARRAY_SIZE(mem_settings));
 	}
@@ -91,7 +92,6 @@ int setup_cgroups(struct whale_config *cfg)
 	{
 		struct cgroup_setting cpu_settings[] = {
 			{ "cpu.shares", shares_str },
-			{ "tasks",      "0" },
 		};
 		setup_controller("cpu", cfg, cpu_settings, ARRAY_SIZE(cpu_settings));
 	}
@@ -100,7 +100,6 @@ int setup_cgroups(struct whale_config *cfg)
 	{
 		struct cgroup_setting pids_settings[] = {
 			{ "pids.max", pids_str },
-			{ "tasks",    "0" },
 		};
 		setup_controller("pids", cfg, pids_settings, ARRAY_SIZE(pids_settings));
 	}
@@ -109,7 +108,6 @@ int setup_cgroups(struct whale_config *cfg)
 	{
 		struct cgroup_setting blkio_settings[] = {
 			{ "blkio.weight", weight_str },
-			{ "tasks",        "0" },
 		};
 		setup_controller("blkio", cfg, blkio_settings, ARRAY_SIZE(blkio_settings));
 	}
@@ -126,16 +124,6 @@ int teardown_cgroups(struct whale_config *cfg)
 		char dir[4096];
 		snprintf(dir, sizeof(dir), "%s/%s/%s", CGROUP_DIR, controllers[i], cfg->container_id);
 
-		/* First, move any remaining tasks back to root */
-		char task_path[4096];
-		snprintf(task_path, sizeof(task_path), "%s/%s/tasks", CGROUP_DIR, controllers[i]);
-		int fd = open(task_path, O_WRONLY | O_CLOEXEC);
-		if (fd >= 0) {
-			write(fd, "0", 1);
-			close(fd);
-		}
-
-		/* Remove the cgroup directory */
 		if (rmdir(dir) && errno != ENOENT) {
 			WHALE_WARN("rmdir %s failed: %m", dir);
 		}

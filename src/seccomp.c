@@ -74,7 +74,7 @@ int apply_seccomp(void)
 	rc |= seccomp_rule_add(ctx, SCMP_FAIL, SCMP_SYS(bpf), 0);
 
 	/* Set no-new-privs to prevent setuid/setcap execution */
-	rc |= seccomp_attr_set(ctx, SCMP_FLTATR_CTL_NNP, 0);
+	rc |= seccomp_attr_set(ctx, SCMP_FLTATR_CTL_NNP, 1);
 
 	if (rc) {
 		WHALE_ERR("seccomp_rule_add failed");

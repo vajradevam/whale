@@ -29,6 +29,8 @@ struct whale_config {
 	int env_count;
 	int retain_caps[MAX_CAPS];
 	int cap_count;
+	int drop_caps[MAX_CAPS];
+	int drop_count;
 	bool enable_network;
 	char ip_address[64];
 	char bridge[64];

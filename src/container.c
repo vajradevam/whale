@@ -87,7 +87,7 @@ static int child_func(void *arg)
 		}
 	}
 
-	if (drop_capabilities(cfg->retain_caps, cfg->cap_count)) {
+	if (drop_capabilities(cfg->retain_caps, cfg->cap_count, cfg->drop_caps, cfg->drop_count)) {
 		return -1;
 	}
 
@@ -194,13 +194,23 @@ int container_run(struct whale_config *cfg)
 	WHALE_INFO("container %s started (pid: %d)", cfg->container_id, g_child_pid);
 	close(sockets[1]);
 
-	handle_userns_map(g_child_pid, sockets[0]);
-
-	if (cfg->enable_network) {
-		setup_network(cfg, g_child_pid);
+	if (handle_userns_map(g_child_pid, sockets[0])) {
+		WHALE_WARN("user namespace setup failed, continuing");
 	}
 
-	save_state(cfg, g_child_pid);
+	if (add_pid_to_cgroups(cfg, g_child_pid)) {
+		WHALE_WARN("cgroup pid placement failed, continuing");
+	}
+
+	if (cfg->enable_network) {
+		if (setup_network(cfg, g_child_pid)) {
+			WHALE_WARN("network setup failed, continuing");
+		}
+	}
+
+	if (save_state(cfg, g_child_pid)) {
+		WHALE_WARN("state save failed, continuing");
+	}
 
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_handler = sigchild_handler;
@@ -215,6 +225,7 @@ int container_run(struct whale_config *cfg)
 	if (cfg->detach) {
 		WHALE_INFO("container %s running in background (pid: %d)",
 			   cfg->container_id, g_child_pid);
+		signal(SIGCHLD, SIG_IGN);
 		close(sockets[0]);
 		free(stack);
 		return 0;

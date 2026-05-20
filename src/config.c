@@ -101,24 +101,23 @@ static void parse_cap_list(const char *arg, int *caps, int *count)
 	free(copy);
 }
 
-static int parse_size(const char *str)
+static size_t parse_size(const char *str)
 {
-	long val = atol(str);
-	long mult = 1;
-	/* find last character that's not a digit */
-	const char *p = str;
-	while (*p) p++;
-	p--;
-	if (p >= str && (*p == 'b' || *p == 'B')) p--;
-	if (p >= str) {
+	char *end = NULL;
+	unsigned long long val = strtoull(str, &end, 10);
+	unsigned long long mult = 1;
+	const char *p = end;
+	if (!*p) return (size_t)val;
+	if (*p == 'b' || *p == 'B') p++;
+	if (*p) {
 		switch (*p) {
-		case 'g': case 'G': mult = 1073741824L; break;
-		case 'm': case 'M': mult = 1048576L;    break;
-		case 'k': case 'K': mult = 1024L;       break;
+		case 'g': case 'G': mult = 1073741824ULL; break;
+		case 'm': case 'M': mult = 1048576ULL;    break;
+		case 'k': case 'K': mult = 1024ULL;       break;
 		default: mult = 1;
 		}
 	}
-	return (int)(val * mult);
+	return (size_t)(val * mult);
 }
 
 void config_defaults(struct whale_config *cfg)
@@ -131,6 +130,7 @@ void config_defaults(struct whale_config *cfg)
 	cfg->blkio_weight = 10;
 	cfg->memory_limit = 1073741824; /* 1GB */
 	cfg->cap_count = 0;
+	cfg->drop_count = 0;
 	cfg->enable_network = false;
 	snprintf(cfg->bridge, sizeof(cfg->bridge), "whale0");
 	snprintf(cfg->subnet, sizeof(cfg->subnet), "10.88.0.0/16");
@@ -167,7 +167,7 @@ int parse_args(int argc, char **argv, struct whale_config *cfg, const char *prog
 			}
 			break;
 		case 'm':
-			cfg->memory_limit = (size_t)parse_size(optarg);
+			cfg->memory_limit = parse_size(optarg);
 			break;
 		case 'C':
 			cfg->cpu_shares = atoi(optarg);
@@ -217,7 +217,7 @@ int parse_args(int argc, char **argv, struct whale_config *cfg, const char *prog
 			snprintf(cfg->container_name, sizeof(cfg->container_name), "%s", optarg);
 			break;
 		case 1:
-			parse_cap_list(optarg, cfg->retain_caps, &cfg->cap_count);
+			parse_cap_list(optarg, cfg->drop_caps, &cfg->drop_count);
 			break;
 		case 2:
 			parse_cap_list(optarg, cfg->retain_caps, &cfg->cap_count);

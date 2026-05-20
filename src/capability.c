@@ -1,4 +1,5 @@
 #include "capability.h"
+#include "config.h"
 #include "util.h"
 
 #include <errno.h>
@@ -62,26 +63,41 @@ static bool cap_in_list(int cap, int *list, int count)
 	return false;
 }
 
-int drop_capabilities(int *retain_caps, int cap_count)
+int drop_capabilities(int *retain_caps, int cap_count, int *drop_caps, int drop_count)
 {
-	int drop_list[64];
-	int drop_count = 0;
+	int effective_retain[MAX_CAPS];
+	int effective_count = 0;
 
+	if (cap_count > 0) {
+		for (int i = 0; i < cap_count; i++)
+			effective_retain[effective_count++] = retain_caps[i];
+	} else {
+		for (size_t i = 0; i < ARRAY_SIZE(all_caps); i++)
+			effective_retain[effective_count++] = all_caps[i];
+	}
+
+	int final_retain[MAX_CAPS];
+	int final_count = 0;
+	for (int i = 0; i < effective_count; i++) {
+		if (!cap_in_list(effective_retain[i], drop_caps, drop_count))
+			final_retain[final_count++] = effective_retain[i];
+	}
+
+	int drop_list[64];
+	int actual_drop = 0;
 	for (size_t i = 0; i < ARRAY_SIZE(all_caps); i++) {
-		if (!cap_in_list(all_caps[i], retain_caps, cap_count)) {
-			if (drop_count < 64) {
-				drop_list[drop_count++] = all_caps[i];
-			}
+		if (!cap_in_list(all_caps[i], final_retain, final_count)) {
+			if (actual_drop < 64)
+				drop_list[actual_drop++] = all_caps[i];
 		}
 	}
 
-	if (drop_count == 0) {
+	if (actual_drop == 0) {
 		WHALE_INFO("no capabilities to drop");
 		return 0;
 	}
 
-	/* Drop from bounding set (permanent for child and its descendants) */
-	for (int i = 0; i < drop_count; i++) {
+	for (int i = 0; i < actual_drop; i++) {
 		if (prctl(PR_CAPBSET_DROP, drop_list[i], 0, 0, 0)) {
 			if (errno != EINVAL) {
 				WHALE_ERR("prctl PR_CAPBSET_DROP %d failed: %m", drop_list[i]);
@@ -90,24 +106,22 @@ int drop_capabilities(int *retain_caps, int cap_count)
 		}
 	}
 
-	/* Clear from inheritable set */
 	cap_t caps = cap_get_proc();
 	if (!caps) {
 		WHALE_ERR("cap_get_proc failed: %m");
 		return -1;
 	}
-	if (cap_set_flag(caps, CAP_INHERITABLE, drop_count, drop_list, CAP_CLEAR)) {
+	if (cap_set_flag(caps, CAP_INHERITABLE, actual_drop, drop_list, CAP_CLEAR)) {
 		WHALE_ERR("cap_set_flag failed: %m");
 		cap_free(caps);
 		return -1;
 	}
-	/* Also clear effective and permitted for dropped caps */
-	if (cap_set_flag(caps, CAP_EFFECTIVE, drop_count, drop_list, CAP_CLEAR)) {
+	if (cap_set_flag(caps, CAP_EFFECTIVE, actual_drop, drop_list, CAP_CLEAR)) {
 		WHALE_ERR("cap_set_flag effective failed: %m");
 		cap_free(caps);
 		return -1;
 	}
-	if (cap_set_flag(caps, CAP_PERMITTED, drop_count, drop_list, CAP_CLEAR)) {
+	if (cap_set_flag(caps, CAP_PERMITTED, actual_drop, drop_list, CAP_CLEAR)) {
 		WHALE_ERR("cap_set_flag permitted failed: %m");
 		cap_free(caps);
 		return -1;

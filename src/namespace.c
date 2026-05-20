@@ -50,8 +50,12 @@ int handle_userns_map(pid_t child_pid, int sync_fd)
 	int has_userns = 0;
 	if (read(sync_fd, &has_userns, sizeof(has_userns)) != sizeof(has_userns)) {
 		WHALE_ERR("read from child failed: %m");
+		int err = 1;
+		write(sync_fd, &err, sizeof(err));
 		return -1;
 	}
+
+	int result = 0;
 
 	if (has_userns) {
 		char path[4096];
@@ -61,25 +65,26 @@ int handle_userns_map(pid_t child_pid, int sync_fd)
 			int fd = open(path, O_WRONLY | O_CLOEXEC);
 			if (fd < 0) {
 				WHALE_ERR("open %s failed: %m", path);
-				return -1;
+				result = -1;
+				break;
 			}
 			char buf[128];
 			snprintf(buf, sizeof(buf), "0 %d %d\n", USERNS_OFFSET, USERNS_COUNT);
 			if (write(fd, buf, strlen(buf)) < 0) {
 				WHALE_ERR("write %s failed: %m", path);
 				close(fd);
-				return -1;
+				result = -1;
+				break;
 			}
 			close(fd);
 			WHALE_DBG("wrote mapping to %s", path);
 		}
 	}
 
-	/* Tell child we're done */
-	int ok = 0;
+	int ok = result ? 1 : 0;
 	if (write(sync_fd, &ok, sizeof(ok)) != sizeof(ok)) {
 		WHALE_ERR("write to child failed: %m");
 		return -1;
 	}
-	return 0;
+	return result;
 }
